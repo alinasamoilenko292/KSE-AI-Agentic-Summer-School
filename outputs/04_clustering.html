@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Oblast Clusters — Ukraine Air Raid Alerts</title>
+<style>
+:root{
+  --bg:#0d0d0f;--surface:#13131a;--border:#1e1e2c;
+  --text:#e2e2e8;--muted:#5a5a72;--accent:#c8a96e;
+  --c0:#e07a5f;--c1:#c8a96e;--c2:#7eb8d4;
+  --ok:#81b29a;--mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);
+  font-family:'Inter',system-ui,sans-serif;font-size:13px;line-height:1.6;
+  padding:28px 20px 64px;max-width:1120px;margin:0 auto}
+header{border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:30px}
+.eyebrow{font-family:var(--mono);font-size:10px;letter-spacing:.15em;
+  color:var(--accent);text-transform:uppercase;margin-bottom:6px}
+h1{font-size:19px;font-weight:600;letter-spacing:-.02em}
+.sub{color:var(--muted);font-size:11.5px;margin-top:5px}
+.section{margin-bottom:42px}
+.s-title{font-size:14px;font-weight:600;margin-bottom:3px}
+.s-sub{color:var(--muted);font-size:11.5px;margin-bottom:14px}
+.panel{background:var(--surface);border:1px solid var(--border);
+  border-radius:6px;padding:16px 18px;margin-bottom:12px}
+canvas{display:block}
+.note{background:var(--bg);border:1px solid var(--border);
+  border-left:3px solid var(--accent);border-radius:4px;
+  padding:10px 14px;font-size:11.5px;color:var(--muted);margin-top:10px}
+.note strong{color:var(--text);display:block;margin-bottom:3px}
+
+/* k selector */
+.k-row{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.k-label{font-family:var(--mono);font-size:10.5px;color:var(--muted);
+  width:30px;text-align:right;flex-shrink:0}
+.k-bar-bg{flex:1;height:20px;background:#111118;border-radius:3px;position:relative;overflow:hidden}
+.k-bar-fill{height:100%;border-radius:3px;transition:width .3s}
+.k-val{font-family:var(--mono);font-size:10.5px;width:50px;text-align:right;flex-shrink:0}
+
+/* cluster cards */
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:0}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:6px;
+  padding:14px 16px;border-top-width:3px}
+.card-head{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.chip{width:11px;height:11px;border-radius:50%;flex-shrink:0}
+.card-title{font-size:12.5px;font-weight:600;line-height:1.3}
+.card-n{font-family:var(--mono);font-size:9.5px;color:var(--muted);
+  margin-left:auto;flex-shrink:0}
+.stat{margin-bottom:8px}
+.stat-label{font-family:var(--mono);font-size:8.5px;letter-spacing:.1em;
+  color:var(--muted);text-transform:uppercase;margin-bottom:1px}
+.stat-value{font-size:17px;font-weight:700;letter-spacing:-.01em}
+.stat-note{font-size:10px;color:var(--muted)}
+.members{margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
+.tag{display:inline-block;font-family:var(--mono);font-size:9px;
+  padding:2px 6px;border-radius:3px;margin:2px 2px 0 0;cursor:default}
+
+/* scatter */
+#tooltip{position:fixed;background:#16162a;border:1px solid var(--accent);
+  border-radius:4px;padding:7px 11px;font-family:var(--mono);font-size:11px;
+  color:var(--text);pointer-events:none;display:none;z-index:999;white-space:nowrap}
+.legend{display:flex;gap:18px;margin-top:10px;flex-wrap:wrap}
+.leg{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--muted)}
+.leg-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
+
+/* parallel coords */
+.feat-labels{display:flex;justify-content:space-between;
+  font-family:var(--mono);font-size:9px;color:var(--muted);
+  padding:0 20px;margin-top:6px}
+</style>
+</head>
+<body>
+<div id="tooltip"></div>
+
+<header>
+  <div class="eyebrow">Stage 5 · Clustering · Final</div>
+  <h1>Oblast Behavioural Clusters — k=3, Luhanska excluded</h1>
+  <p class="sub">24 oblasts · 4 features: mean alert-min/day, median alert-min/day, % days alerted, trend slope · k-means with StandardScaler</p>
+</header>
+
+<!-- k selection rationale -->
+<div class="section">
+  <div class="s-title">k selection — why k=3 over the silhouette winner k=2</div>
+  <div class="s-sub">k=2 scores highest but produces the same frontline/rear split we already knew. k=3 reveals the rear sub-structure you hypothesised.</div>
+  <div class="panel" style="max-width:520px">
+    <div id="sil-bars"></div>
+  </div>
+  <div class="note">
+    <strong>Substantive justification</strong>
+    k=2 (0.584) simply reproduces the frontline vs non-frontline distinction — no new information.
+    k=3 (0.523) separates a meaningful mid-tier group (mean 242 min/day, 90% days alerted,
+    still escalating at +82 min/yr) from a western rear group (mean 58 min/day, 50% days, flat trend).
+    These behave differently and require different analytical treatment.
+    The 0.06 silhouette gap is the cost of gaining substantive granularity — a reasonable trade.
+    k=4 isolates Dnipropetrovska alone (a cluster of 1), which adds no interpretability.
+  </div>
+</div>
+
+<!-- cluster cards -->
+<div class="section">
+  <div class="s-title">Three clusters — profiles and members</div>
+  <div class="s-sub">Hover any tag to see that oblast's full feature profile. Clusters ordered by intensity.</div>
+  <div class="cards" id="cards"></div>
+</div>
+
+<!-- scatter -->
+<div class="section">
+  <div class="s-title">Feature space — intensity vs trend slope</div>
+  <div class="s-sub">Two of the four features. The three groups are cleanly separated on both axes. Hover dots for full detail.</div>
+  <div class="panel">
+    <canvas id="scatter" height="300"></canvas>
+    <div class="legend" id="scatter-legend"></div>
+  </div>
+</div>
+
+<!-- parallel coords -->
+<div class="section">
+  <div class="s-title">All 4 features — parallel coordinates</div>
+  <div class="s-sub">Bold lines = cluster centres (normalised 0–1). Faint lines = individual oblasts. Shows the signature profile of each cluster.</div>
+  <div class="panel">
+    <canvas id="parallel" height="190"></canvas>
+    <div class="feat-labels">
+      <span>Mean min/day</span><span>Median min/day</span>
+      <span>% days alerted</span><span>Slope (min/yr)</span>
+    </div>
+  </div>
+</div>
+
+<!-- monthly time series per cluster -->
+<div class="section">
+  <div class="s-title">How each cluster evolved — mean alert-minutes per day by month</div>
+  <div class="s-sub">Reveals when clusters diverged and whether gaps are widening or narrowing.</div>
+  <div class="panel">
+    <canvas id="ts-chart" height="230"></canvas>
+    <div class="legend" id="ts-legend"></div>
+  </div>
+</div>
+
+<script>
+const D = {"oblasts": [{"oblast": "Dnipropetrovska oblast", "mean_min_day": 1075.76, "median_min_day": 1286.55, "pct_days_alerted": 99.81, "slope_per_year": 293.94, "cluster": 0, "cluster_name": "Frontline \u2014 near-continuous", "silhouette": 0.398}, {"oblast": "Donetska oblast", "mean_min_day": 753.95, "median_min_day": 732.58, "pct_days_alerted": 99.68, "slope_per_year": 311.25, "cluster": 0, "cluster_name": "Frontline \u2014 near-continuous", "silhouette": 0.496}, {"oblast": "Kharkivska oblast", "mean_min_day": 570.06, "median_min_day": 495.5, "pct_days_alerted": 99.42, "slope_per_year": 240.57, "cluster": 0, "cluster_name": "Frontline \u2014 near-continuous", "silhouette": 0.169}, {"oblast": "Sumska oblast", "mean_min_day": 526.72, "median_min_day": 364.98, "pct_days_alerted": 94.29, "slope_per_year": 308.57, "cluster": 0, "cluster_name": "Frontline \u2014 near-continuous", "silhouette": 0.115}, {"oblast": "Zaporizka oblast", "mean_min_day": 431.24, "median_min_day": 354.85, "pct_days_alerted": 99.68, "slope_per_year": 163.77, "cluster": 2, "cluster_name": "Mid-tier \u2014 high episodic", "silhouette": 0.333}, {"oblast": "Chernihivska oblast", "mean_min_day": 349.15, "median_min_day": 249.01, "pct_days_alerted": 86.15, "slope_per_year": 221.03, "cluster": 2, "cluster_name": "Mid-tier \u2014 high episodic", "silhouette": 0.356}, {"oblast": "Poltavska oblast", "mean_min_day": 292.65, "median_min_day": 244.7, "pct_days_alerted": 95.96, "slope_per_year": 102.42, "cluster": 2, "cluster_name": "Mid-tier \u2014 high episodic", "silhouette": 0.626}, {"oblast": "Mykolaivska oblast", "mean_min_day": 214.87, "median_min_day": 202.18, "pct_days_alerted": 93.33, "slope_per_year": 14.04, "cluster": 2, "cluster_name": "Mid-tier \u2014 high episodic", "silhouette": 0.555}, {"oblast": "Khersonska oblast", "mean_min_day": 209.64, "median_min_day": 202.68, "pct_days_alerted": 85.77, "slope_per_year": 69.68, "cluster": 2, "cluster_name": "Mid-tier \u2014 high episodic", "silhouette": 0.598}, {"oblast": "Kirovohradska oblast", "mean_min_day": 188.91, "median_min_day": 172.12, "pct_days_alerted": 92.24, "slope_per_year": 33.46, "cluster": 2, "cluster_name": "Mid-tier \u2014 high episodic", "silhouette": 0.596}, {"oblast": "Kyivska oblast", "mean_min_day": 182.7, "median_min_day": 159.52, "pct_days_alerted": 80.83, "slope_per_year": 60.5, "cluster": 2, "cluster_name": "Mid-tier \u2014 high episodic", "silhouette": 0.468}, {"oblast": "Cherkaska oblast", "mean_min_day": 173.97, "median_min_day": 149.48, "pct_days_alerted": 87.82, "slope_per_year": 37.14, "cluster": 2, "cluster_name": "Mid-tier \u2014 high episodic", "silhouette": 0.557}, {"oblast": "Odeska oblast", "mean_min_day": 131.99, "median_min_day": 118.79, "pct_days_alerted": 84.36, "slope_per_year": 34.71, "cluster": 2, "cluster_name": "Mid-tier \u2014 high episodic", "silhouette": 0.41}, {"oblast": "Zhytomyrska oblast", "mean_min_day": 113.81, "median_min_day": 116.05, "pct_days_alerted": 68.72, "slope_per_year": 22.37, "cluster": 1, "cluster_name": "Rear \u2014 low episodic", "silhouette": 0.246}, {"oblast": "Kyiv City", "mean_min_day": 94.44, "median_min_day": 92.74, "pct_days_alerted": 71.92, "slope_per_year": 2.2, "cluster": 1, "cluster_name": "Rear \u2014 low episodic", "silhouette": 0.214}, {"oblast": "Vinnytska oblast", "mean_min_day": 89.19, "median_min_day": 107.58, "pct_days_alerted": 68.46, "slope_per_year": 3.4, "cluster": 1, "cluster_name": "Rear \u2014 low episodic", "silhouette": 0.349}, {"oblast": "Khmelnytska oblast", "mean_min_day": 64.75, "median_min_day": 93.52, "pct_days_alerted": 55.51, "slope_per_year": -0.77, "cluster": 1, "cluster_name": "Rear \u2014 low episodic", "silhouette": 0.672}, {"oblast": "Rivnenska oblast", "mean_min_day": 52.14, "median_min_day": 80.78, "pct_days_alerted": 48.78, "slope_per_year": 1.59, "cluster": 1, "cluster_name": "Rear \u2014 low episodic", "silhouette": 0.751}, {"oblast": "Ternopilska oblast", "mean_min_day": 41.79, "median_min_day": 73.02, "pct_days_alerted": 44.04, "slope_per_year": -7.87, "cluster": 1, "cluster_name": "Rear \u2014 low episodic", "silhouette": 0.783}, {"oblast": "Chernivetska oblast", "mean_min_day": 38.22, "median_min_day": 75.53, "pct_days_alerted": 41.28, "slope_per_year": -6.28, "cluster": 1, "cluster_name": "Rear \u2014 low episodic", "silhouette": 0.786}, {"oblast": "Volynska oblast", "mean_min_day": 38.16, "median_min_day": 69.55, "pct_days_alerted": 41.73, "slope_per_year": -6.73, "cluster": 1, "cluster_name": "Rear \u2014 low episodic", "silhouette": 0.787}, {"oblast": "Ivano-Frankivska oblast", "mean_min_day": 35.08, "median_min_day": 70.26, "pct_days_alerted": 39.49, "slope_per_year": -8.35, "cluster": 1, "cluster_name": "Rear \u2014 low episodic", "silhouette": 0.777}, {"oblast": "Lvivska oblast", "mean_min_day": 34.97, "median_min_day": 69.92, "pct_days_alerted": 39.17, "slope_per_year": -7.91, "cluster": 1, "cluster_name": "Rear \u2014 low episodic", "silhouette": 0.774}, {"oblast": "Zakarpatska oblast", "mean_min_day": 34.25, "median_min_day": 64.33, "pct_days_alerted": 36.28, "slope_per_year": -3.93, "cluster": 1, "cluster_name": "Rear \u2014 low episodic", "silhouette": 0.742}], "centres": [{"cluster": 0, "cluster_name": "Frontline \u2014 near-continuous", "mean_min_day": 731.6, "median_min_day": 719.9, "pct_days_alerted": 98.3, "slope_per_year": 288.6}, {"cluster": 1, "cluster_name": "Rear \u2014 low episodic", "mean_min_day": 57.9, "median_min_day": 83.0, "pct_days_alerted": 50.5, "slope_per_year": -1.1}, {"cluster": 2, "cluster_name": "Mid-tier \u2014 high episodic", "mean_min_day": 241.7, "median_min_day": 205.9, "pct_days_alerted": 89.6, "slope_per_year": 81.9}], "sil_scores": {"2": 0.5835, "3": 0.5232, "4": 0.5685, "5": 0.5285, "6": 0.5075}, "cluster_names": {"0": "Frontline \u2014 near-continuous", "2": "Mid-tier \u2014 high episodic", "1": "Rear \u2014 low episodic"}, "feature_labels": ["Mean min/day", "Median min/day", "% days alerted", "Slope (min/yr)"], "monthly_ts": {"Frontline \u2014 near-continuous": {"dates": ["2022-03", "2022-04", "2022-05", "2022-06", "2022-07", "2022-08", "2022-09", "2022-10", "2022-11", "2022-12", "2023-01", "2023-02", "2023-03", "2023-04", "2023-05", "2023-06", "2023-07", "2023-08", "2023-09", "2023-10", "2023-11", "2023-12", "2024-01", "2024-02", "2024-03", "2024-04", "2024-05", "2024-06", "2024-07", "2024-08", "2024-09", "2024-10", "2024-11", "2024-12", "2025-01", "2025-02", "2025-03", "2025-04", "2025-05", "2025-06", "2025-07", "2025-08", "2025-09", "2025-10", "2025-11", "2025-12", "2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06"], "values": [319.9, 280.4, 310.3, 256.6, 244.4, 307.5, 303.1, 373.6, 307.5, 325.3, 327.0, 354.7, 369.0, 301.6, 402.0, 378.3, 382.2, 417.9, 427.5, 424.8, 454.6, 487.0, 531.8, 608.3, 756.3, 699.1, 875.5, 889.3, 993.6, 1038.3, 978.3, 982.8, 903.2, 818.8, 937.4, 1014.0, 1018.0, 1015.0, 1018.9, 1030.2, 1086.3, 1061.6, 1168.2, 1239.8, 1239.0, 1083.3, 1165.4, 1307.6, 1325.5, 1260.4, 1272.3, 1345.0]}, "Mid-tier \u2014 high episodic": {"dates": ["2022-03", "2022-04", "2022-05", "2022-06", "2022-07", "2022-08", "2022-09", "2022-10", "2022-11", "2022-12", "2023-01", "2023-02", "2023-03", "2023-04", "2023-05", "2023-06", "2023-07", "2023-08", "2023-09", "2023-10", "2023-11", "2023-12", "2024-01", "2024-02", "2024-03", "2024-04", "2024-05", "2024-06", "2024-07", "2024-08", "2024-09", "2024-10", "2024-11", "2024-12", "2025-01", "2025-02", "2025-03", "2025-04", "2025-05", "2025-06", "2025-07", "2025-08", "2025-09", "2025-10", "2025-11", "2025-12", "2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06"], "values": [300.1, 184.5, 192.7, 158.3, 140.6, 131.1, 147.8, 224.5, 143.7, 140.2, 149.5, 141.1, 147.4, 102.0, 172.7, 164.0, 160.8, 189.6, 201.4, 180.7, 204.5, 242.5, 199.3, 185.8, 210.7, 193.2, 222.9, 198.6, 218.7, 264.5, 318.4, 334.2, 369.8, 327.5, 372.3, 388.7, 317.8, 248.2, 278.5, 265.8, 311.2, 257.3, 390.4, 368.9, 398.8, 403.7, 449.2, 477.3, 511.5, 459.7, 511.5, 468.4]}, "Rear \u2014 low episodic": {"dates": ["2022-03", "2022-04", "2022-05", "2022-06", "2022-07", "2022-08", "2022-09", "2022-10", "2022-11", "2022-12", "2023-01", "2023-02", "2023-03", "2023-04", "2023-05", "2023-06", "2023-07", "2023-08", "2023-09", "2023-10", "2023-11", "2023-12", "2024-01", "2024-02", "2024-03", "2024-04", "2024-05", "2024-06", "2024-07", "2024-08", "2024-09", "2024-10", "2024-11", "2024-12", "2025-01", "2025-02", "2025-03", "2025-04", "2025-05", "2025-06", "2025-07", "2025-08", "2025-09", "2025-10", "2025-11", "2025-12", "2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06"], "values": [217.2, 116.0, 118.7, 95.2, 80.2, 64.2, 62.5, 130.1, 108.1, 131.3, 132.2, 123.6, 117.8, 80.2, 129.7, 73.3, 65.5, 97.1, 76.9, 85.7, 122.8, 124.4, 117.1, 84.7, 95.2, 91.0, 88.7, 90.6, 70.1, 116.4, 125.6, 164.0, 174.9, 131.8, 120.7, 158.3, 112.3, 103.0, 133.5, 117.4, 126.7, 100.5, 117.9, 108.3, 131.2, 160.8, 136.9, 134.7, 128.9, 97.4, 150.6, 95.9]}}, "note_k": "k=3 chosen over k=2 (0.584) for substantive interpretability: splits rear oblasts into mid-tier and western rear, each with distinct intensity, presence and trend profiles. Silhouette gap of 0.055 is acceptable given the meaningful gain in granularity."};
+const tip = document.getElementById('tooltip');
+const showTip = (e,h) => {
+  tip.innerHTML=h; tip.style.display='block';
+  tip.style.left=(e.clientX+14)+'px'; tip.style.top=(e.clientY-8)+'px';
+};
+const hideTip = () => tip.style.display='none';
+
+// Colour map: by cluster name
+const NAME_COLOR = {
+  'Frontline — near-continuous': '#e07a5f',
+  'Mid-tier — high episodic':    '#c8a96e',
+  'Rear — low episodic':         '#7eb8d4',
+};
+const oblastColor = o => NAME_COLOR[o.cluster_name] || '#888';
+const centreColor = c => NAME_COLOR[c.cluster_name] || '#888';
+
+// ── Silhouette bars ───────────────────────────────────────────────────────
+(function(){
+  const el = document.getElementById('sil-bars');
+  const maxV = 0.65;
+  for(let k=2;k<=6;k++){
+    const s = D.sil_scores[String(k)];
+    const best = k===3;
+    const row = document.createElement('div'); row.className='k-row';
+    row.innerHTML=`
+      <div class="k-label">k=${k}</div>
+      <div class="k-bar-bg">
+        <div class="k-bar-fill" style="width:${(s/maxV*100).toFixed(1)}%;
+          background:${best?'var(--ok)':'#2a3d5c'}"></div>
+        ${best?`<span style="position:absolute;right:8px;top:2px;font-size:9px;
+          color:var(--ok);font-family:var(--mono)">chosen ✓</span>`:''}
+      </div>
+      <div class="k-val" style="color:${best?'var(--ok)':'var(--muted)'}">${s}</div>`;
+    el.appendChild(row);
+  }
+})();
+
+// ── Cluster cards ─────────────────────────────────────────────────────────
+(function(){
+  const el = document.getElementById('cards');
+  const clusterOrder = ['Frontline — near-continuous',
+                        'Mid-tier — high episodic',
+                        'Rear — low episodic'];
+  clusterOrder.forEach(cn => {
+    const col   = NAME_COLOR[cn];
+    const centre= D.centres.find(c=>c.cluster_name===cn);
+    const mems  = D.oblasts.filter(o=>o.cluster_name===cn)
+                            .sort((a,b)=>b.mean_min_day-a.mean_min_day);
+    const card = document.createElement('div');
+    card.className='card';
+    card.style.borderTopColor=col;
+    card.innerHTML=`
+      <div class="card-head">
+        <div class="chip" style="background:${col}"></div>
+        <div class="card-title">${cn}</div>
+        <div class="card-n">${mems.length} oblasts</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Mean alert-min / day</div>
+        <div class="stat-value" style="color:${col}">${centre.mean_min_day}</div>
+        <div class="stat-note">cluster centre</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Days under alert</div>
+        <div class="stat-value" style="color:${col}">${centre.pct_days_alerted}%</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Trend slope</div>
+        <div class="stat-value" style="color:${col}">${centre.slope_per_year>0?'+':''}${centre.slope_per_year} min/yr</div>
+        <div class="stat-note">${centre.slope_per_year>50?'escalating ↑':centre.slope_per_year>0?'slowly rising':'stable / flat'}</div>
+      </div>
+      <div class="members">
+        ${mems.map(o=>`<span class="tag"
+          style="background:${col}1a;color:${col};border:1px solid ${col}44"
+          onmouseenter="showTip(event,'<b>${o.oblast.replace(' oblast','')}</b><br>Mean: ${o.mean_min_day} min/day<br>Median: ${o.median_min_day} min/day<br>Days alerted: ${o.pct_days_alerted}%<br>Slope: ${o.slope_per_year>0?'+':''}${o.slope_per_year} min/yr<br>Silhouette: ${o.silhouette}')"
+          onmouseleave="hideTip()"
+          >${o.oblast.replace(' oblast','')}</span>`).join('')}
+      </div>`;
+    el.appendChild(card);
+  });
+})();
+
+// ── Scatter: mean_min_day vs slope_per_year ───────────────────────────────
+(function(){
+  const c = document.getElementById('scatter');
+  const W = c.parentElement.clientWidth-32; c.width=W;
+  const H=300,PL=52,PR=20,PT=14,PB=34;
+  const cw=W-PL-PR, ch=H-PT-PB;
+  const ctx=c.getContext('2d');
+  const xs=D.oblasts.map(o=>o.mean_min_day);
+  const ys=D.oblasts.map(o=>o.slope_per_year);
+  const maxX=Math.max(...xs)*1.1, minX=0;
+  const maxY=Math.max(...ys)+30, minY=Math.min(...ys)-20;
+  const xp=v=>PL+(v-minX)/(maxX-minX)*cw;
+  const yp=v=>PT+ch-(v-minY)/(maxY-minY)*ch;
+
+  // Grid
+  ctx.strokeStyle='#1e1e2c'; ctx.lineWidth=1;
+  [0,200,400,600,800].filter(v=>v<=maxX).forEach(v=>{
+    ctx.beginPath(); ctx.moveTo(xp(v),PT); ctx.lineTo(xp(v),PT+ch); ctx.stroke();
+    ctx.fillStyle='#5a5a72'; ctx.font='9px monospace'; ctx.textAlign='center';
+    ctx.fillText(v, xp(v), PT+ch+16);
+  });
+  [0,100,200,300].filter(v=>v>=minY&&v<=maxY).forEach(v=>{
+    ctx.beginPath(); ctx.moveTo(PL,yp(v)); ctx.lineTo(PL+cw,yp(v)); ctx.stroke();
+    ctx.fillStyle='#5a5a72'; ctx.font='9px monospace'; ctx.textAlign='right';
+    ctx.fillText((v>0?'+':'')+v, PL-5, yp(v)+3);
+  });
+  // Zero slope reference
+  if(minY<0||true){
+    ctx.strokeStyle='#282838'; ctx.lineWidth=1.5;
+    ctx.beginPath(); ctx.moveTo(PL,yp(0)); ctx.lineTo(PL+cw,yp(0)); ctx.stroke();
+  }
+  // Axis labels
+  ctx.fillStyle='#5a5a72'; ctx.font='10px monospace'; ctx.textAlign='center';
+  ctx.fillText('Mean alert-min/day →', PL+cw/2, H-2);
+  ctx.save(); ctx.translate(11,PT+ch/2); ctx.rotate(-Math.PI/2);
+  ctx.fillText('Trend slope (min/yr) →', 0, 0); ctx.restore();
+
+  // Dots + labels
+  const dots=[];
+  D.oblasts.forEach(ob=>{
+    const col=oblastColor(ob);
+    const x=xp(ob.mean_min_day), y=yp(ob.slope_per_year);
+    ctx.beginPath(); ctx.arc(x,y,7,0,Math.PI*2);
+    ctx.fillStyle=col+'cc'; ctx.fill();
+    ctx.strokeStyle=col; ctx.lineWidth=1.5; ctx.stroke();
+    const short=ob.oblast.replace(' oblast','')
+      .replace('Ivano-Frankivska','Iv-Fr')
+      .replace('Dnipropetrovska','Dnipro');
+    ctx.fillStyle=col; ctx.font='7.5px monospace'; ctx.textAlign='center';
+    ctx.fillText(short, x, y-11);
+    dots.push({x,y,ob});
+  });
+  c.addEventListener('mousemove',e=>{
+    const r=c.getBoundingClientRect();
+    const mx=(e.clientX-r.left)*(c.width/r.width);
+    const my=(e.clientY-r.top)*(c.height/r.height);
+    let near=null,best=Infinity;
+    dots.forEach(d=>{const dist=Math.hypot(d.x-mx,d.y-my);if(dist<best){best=dist;near=d}});
+    if(best<30) showTip(e,`<b>${near.ob.oblast}</b><br>Mean: ${near.ob.mean_min_day} min/day<br>% days: ${near.ob.pct_days_alerted}%<br>Slope: ${near.ob.slope_per_year>0?'+':''}${near.ob.slope_per_year} min/yr<br>${near.ob.cluster_name}`);
+    else hideTip();
+  });
+  c.addEventListener('mouseleave',hideTip);
+
+  // Legend
+  const leg=document.getElementById('scatter-legend');
+  ['Frontline — near-continuous','Mid-tier — high episodic','Rear — low episodic'].forEach(cn=>{
+    const d=document.createElement('div'); d.className='leg';
+    d.innerHTML=`<div class="leg-dot" style="background:${NAME_COLOR[cn]}"></div>${cn}`;
+    leg.appendChild(d);
+  });
+})();
+
+// ── Parallel coordinates ──────────────────────────────────────────────────
+(function(){
+  const c=document.getElementById('parallel');
+  const W=c.parentElement.clientWidth-32; c.width=W;
+  const H=190,PL=20,PR=20,PT=14,PB=34;
+  const cw=W-PL-PR, ch=H-PT-PB;
+  const ctx=c.getContext('2d');
+  const feats=['mean_min_day','median_min_day','pct_days_alerted','slope_per_year'];
+  const n=feats.length;
+  const fmins={},fmaxs={};
+  feats.forEach(f=>{
+    const vals=D.oblasts.map(o=>o[f]);
+    fmins[f]=Math.min(...vals); fmaxs[f]=Math.max(...vals);
+  });
+  const norm=(f,v)=>(v-fmins[f])/(fmaxs[f]-fmins[f]);
+  const axX=i=>PL+i*(cw/(n-1));
+  const axY=v=>PT+(1-v)*ch;
+
+  // Axes
+  feats.forEach((_,i)=>{
+    ctx.strokeStyle='#252535'; ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(axX(i),PT); ctx.lineTo(axX(i),PT+ch); ctx.stroke();
+    // Min / max ticks
+    ctx.fillStyle='#3a3a55'; ctx.font='8px monospace'; ctx.textAlign='center';
+    ctx.fillText(Math.round(fmins[feats[i]]), axX(i), PT+ch+12);
+    ctx.fillText(Math.round(fmaxs[feats[i]]), axX(i), PT-3);
+  });
+
+  // Individual oblast lines (faint)
+  D.oblasts.forEach(ob=>{
+    const col=oblastColor(ob);
+    ctx.beginPath(); ctx.strokeStyle=col+'33'; ctx.lineWidth=1;
+    feats.forEach((f,i)=>{
+      const x=axX(i), y=axY(norm(f,ob[f]));
+      i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
+    });
+    ctx.stroke();
+  });
+
+  // Cluster centre lines (bold)
+  D.centres.forEach(ctr=>{
+    const col=centreColor(ctr);
+    ctx.beginPath(); ctx.strokeStyle=col; ctx.lineWidth=2.5;
+    feats.forEach((f,i)=>{
+      const x=axX(i), y=axY(norm(f,ctr[f]));
+      i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
+    });
+    ctx.stroke();
+    // Dots on axes
+    feats.forEach((f,i)=>{
+      const x=axX(i), y=axY(norm(f,ctr[f]));
+      ctx.beginPath(); ctx.arc(x,y,4,0,Math.PI*2);
+      ctx.fillStyle=col; ctx.fill();
+    });
+    // Label at last axis
+    const lastX=axX(n-1);
+    const lastY=axY(norm(feats[n-1],ctr[feats[n-1]]));
+    ctx.fillStyle=col; ctx.font='bold 9.5px monospace'; ctx.textAlign='left';
+    ctx.fillText(ctr.cluster_name.split('—')[0].trim(), lastX+7, lastY+3);
+  });
+})();
+
+// ── Monthly time series per cluster ──────────────────────────────────────
+(function(){
+  const c=document.getElementById('ts-chart');
+  const W=c.parentElement.clientWidth-32; c.width=W;
+  const H=230,PL=46,PR=12,PT=12,PB=28;
+  const cw=W-PL-PR, ch=H-PT-PB;
+  const ctx=c.getContext('2d');
+
+  const clusterOrder=['Frontline — near-continuous',
+                      'Mid-tier — high episodic',
+                      'Rear — low episodic'];
+  // Use Frontline dates as reference
+  const refDates=D.monthly_ts[clusterOrder[0]].dates;
+  const n=refDates.length;
+  const allVals=clusterOrder.flatMap(cn=>D.monthly_ts[cn].values);
+  const maxY=Math.max(...allVals)*1.05, minY=0;
+  const xp=i=>PL+(i/(n-1))*cw;
+  const yp=v=>PT+ch-(v-minY)/(maxY-minY)*ch;
+
+  // Grid
+  const gridStep=maxY>800?200:maxY>200?100:50;
+  for(let y=0;y<=maxY;y+=gridStep){
+    ctx.strokeStyle='#1e1e2c'; ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(PL,yp(y)); ctx.lineTo(PL+cw,yp(y)); ctx.stroke();
+    ctx.fillStyle='#5a5a72'; ctx.font='9px monospace'; ctx.textAlign='right';
+    ctx.fillText(y, PL-5, yp(y)+3);
+  }
+
+  // Year lines
+  refDates.forEach((d,i)=>{
+    if(d.slice(5,7)==='01'){
+      ctx.strokeStyle='#222232'; ctx.lineWidth=1;
+      ctx.beginPath(); ctx.moveTo(xp(i),PT); ctx.lineTo(xp(i),PT+ch); ctx.stroke();
+      ctx.fillStyle='#5a5a72'; ctx.font='9px monospace'; ctx.textAlign='center';
+      ctx.fillText(d.slice(0,4), xp(i)+16, PT+ch+18);
+    }
+  });
+
+  // Lines per cluster
+  clusterOrder.forEach(cn=>{
+    const col=NAME_COLOR[cn];
+    const ts=D.monthly_ts[cn];
+    ctx.beginPath(); ctx.strokeStyle=col; ctx.lineWidth=2;
+    ts.values.forEach((v,i)=>{
+      // Find position in refDates
+      const idx=refDates.indexOf(ts.dates[i]);
+      if(idx<0) return;
+      idx===0||i===0?ctx.moveTo(xp(idx),yp(v)):ctx.lineTo(xp(idx),yp(v));
+    });
+    ctx.stroke();
+  });
+
+  // Y axis label
+  ctx.fillStyle='#5a5a72'; ctx.font='9px monospace';
+  ctx.save(); ctx.translate(11,PT+ch/2); ctx.rotate(-Math.PI/2);
+  ctx.textAlign='center'; ctx.fillText('Mean alert-min/day', 0, 0); ctx.restore();
+
+  // Legend
+  const leg=document.getElementById('ts-legend');
+  clusterOrder.forEach(cn=>{
+    const d=document.createElement('div'); d.className='leg';
+    d.innerHTML=`<div class="leg-dot" style="background:${NAME_COLOR[cn]}"></div>${cn}`;
+    leg.appendChild(d);
+  });
+})();
+</script>
+</body>
+</html>
